@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bad Apple!! — Original Frame Sync Player</title>
+<style>
+:root{color-scheme:dark;--bg:#101014;--panel:#1b1b22;--line:#34343e;--text:#f5f5f7;--muted:#a5a5b2;--accent:#e5e5e5}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#24242d,#101014 65%);color:var(--text);font:15px/1.5 system-ui,Segoe UI,Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}
+main{width:min(960px,100%)}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}h1{font-size:clamp(22px,4vw,32px);margin:0;letter-spacing:-.04em}.tag{color:var(--muted);font-size:12px;border:1px solid var(--line);padding:5px 9px;border-radius:99px}
+.player{background:#08080a;border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 20px 70px #0008}
+.screen{aspect-ratio:4/3;background:#000;display:grid;place-items:center;position:relative}
+canvas{display:block;width:100%;height:100%;object-fit:contain;image-rendering:auto}
+#status{position:absolute;inset:auto 12px 12px;background:#000b;color:#ddd;padding:5px 9px;border-radius:7px;font-size:12px;pointer-events:none}
+.controls{padding:16px;background:var(--panel);display:grid;gap:13px}
+.timeline{display:grid;grid-template-columns:1fr;gap:6px}input[type=range]{width:100%;accent-color:#f3f3f3;cursor:pointer}
+.time-row,.buttons{display:flex;align-items:center;justify-content:space-between;gap:10px}.time{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+.buttons{justify-content:center;flex-wrap:wrap}.buttons button{background:#292932;color:white;border:1px solid #41414d;border-radius:10px;padding:9px 15px;font-weight:600;cursor:pointer}.buttons button:hover{background:#393944}.buttons .primary{background:#eee;color:#111;border-color:#eee;min-width:100px}
+select{background:#292932;color:white;border:1px solid #41414d;border-radius:8px;padding:8px}
+.meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.note{color:var(--muted);font-size:13px;margin:13px 2px 0}.note strong{color:#eee}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Bad Apple!!</h1><span class="tag">ORIGINAL FRAME SYNC</span></header>
+<section class="player">
+<div class="screen"><canvas id="view" width="480" height="360" aria-label="Original Bad Apple frame"></canvas><div id="status">Loading original frames…</div></div>
+<div class="controls">
+<div class="timeline"><input id="seek" type="range" min="0" max="219.066667" step="0.001" value="0" aria-label="Seek video"><div class="time-row"><span class="time" id="current">0:00.000</span><span class="time" id="duration">3:39.067</span></div></div>
+<div class="buttons">
+<button id="restart" title="Restart">↺ Restart</button><button id="stepBack" title="Previous frame">−1 Frame</button><button id="play" class="primary">▶ Play</button><button id="stepForward" title="Next frame">+1 Frame</button>
+<label class="time">Speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select>×</label>
+</div>
+<div class="meta"><span id="frameInfo">Frame 1 / 6,572</span><span>480 × 360 · 30 FPS</span><span>Audio: original MP4</span></div>
+</div>
+</section>
+<p class="note"><strong>Playback note:</strong> The MP4 supplies the original audio and master timeline. The canvas displays the matching PNG frame for each 1/30-second interval. Keep the <strong>badapple</strong> folder beside this HTML file and do not rename the frame images.</p>
+</main>
+<video id="audio" preload="auto" src="badapple.mp4" playsinline style="display:none"></video>
+<script>
+(() => {
+ const TOTAL=6572, FPS=30, DURATION=219.066667;
+ const video=document.getElementById('audio'), canvas=document.getElementById('view'), ctx=canvas.getContext('2d');
+ const seek=document.getElementById('seek'), playBtn=document.getElementById('play'), status=document.getElementById('status');
+ const frameInfo=document.getElementById('frameInfo'), current=document.getElementById('current'), duration=document.getElementById('duration');
+ const cache=new Map(); let shown=-1, lastRequested=-1, scrubbing=false, raf=0;
+ seek.max=DURATION; duration.textContent=fmt(DURATION);
+ function fmt(s){let m=Math.floor(s/60), sec=(s%60).toFixed(3).padStart(6,'0');return `${m}:${sec}`}
+ function framePath(i){return `badapple/badapple_${String(i).padStart(5,'0')}.png`}
+ function loadFrame(i){
+   if(i<0||i>=TOTAL)return Promise.resolve(null);
+   if(cache.has(i))return cache.get(i);
+   const promise=new Promise(resolve=>{
+     const img=new Image();
+     img.onload=()=>resolve(img);
+     img.onerror=()=>{status.textContent=`Could not load ${framePath(i)}`;resolve(null)};
+     img.src=framePath(i);
+   });
+   cache.set(i,promise);
+   if(cache.size>220){for(const k of cache.keys()){if(Math.abs(k-i)>100){cache.delete(k);if(cache.size<=180)break}}}
+   return promise;
+ }
+ async function draw(i){
+   i=Math.max(0,Math.min(TOTAL-1,i));
+   if(i===shown)return;
+   lastRequested=i;
+   const img=await loadFrame(i);
+   if(!img||lastRequested!==i)return;
+   ctx.clearRect(0,0,480,360);ctx.drawImage(img,0,0,480,360);
+   shown=i;frameInfo.textContent=`Frame ${i+1} / ${TOTAL}`;
+   status.style.display='none';
+   // Keep a short look-ahead buffer ready for smooth sequential playback.
+   for(let j=1;j<=5;j++)loadFrame(Math.min(TOTAL-1,i+j));
+ }
+ function tick(){
+   if(!video.paused&&!video.ended){
+     const t=video.currentTime, i=Math.min(TOTAL-1,Math.floor(t*FPS+1e-5));
+     draw(i);seek.value=t;current.textContent=fmt(t);
+   }
+   raf=requestAnimationFrame(tick);
+ }
+ function syncAt(t){const i=Math.min(TOTAL-1,Math.floor(t*FPS+1e-5));draw(i);seek.value=t;current.textContent=fmt(t)}
+ playBtn.onclick=async()=>{
+   if(video.paused){try{await video.play();playBtn.textContent='Ⅱ Pause'}catch(e){status.style.display='block';status.textContent='Unable to start audio. Check that badapple.mp4 is beside this file.'}}
+   else{video.pause();playBtn.textContent='▶ Play'}
+ };
+ video.addEventListener('play',()=>playBtn.textContent='Ⅱ Pause');
+ video.addEventListener('pause',()=>playBtn.textContent='▶ Play');
+ video.addEventListener('ended',()=>{playBtn.textContent='▶ Play';syncAt(DURATION)});
+ seek.addEventListener('input',()=>{scrubbing=true;const t=Number(seek.value);current.textContent=fmt(t);syncAt(t)});
+ seek.addEventListener('change',()=>{video.currentTime=Number(seek.value);scrubbing=false});
+ document.getElementById('restart').onclick=()=>{video.pause();video.currentTime=0;syncAt(0)};
+ document.getElementById('stepBack').onclick=()=>{video.pause();video.currentTime=Math.max(0,video.currentTime-1/FPS);syncAt(video.currentTime)};
+ document.getElementById('stepForward').onclick=()=>{video.pause();video.currentTime=Math.min(DURATION,video.currentTime+1/FPS);syncAt(video.currentTime)};
+ document.getElementById('speed').onchange=e=>video.playbackRate=Number(e.target.value);
+ video.addEventListener('loadedmetadata',()=>{seek.max=video.duration||DURATION;duration.textContent=fmt(video.duration||DURATION);syncAt(0)});
+ video.addEventListener('error',()=>{status.style.display='block';status.textContent='Audio file not found. Keep badapple.mp4 beside index.html.'});
+ loadFrame(0).then(img=>{if(img)draw(0)});
+ loadFrame(1);requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
